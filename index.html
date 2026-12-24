@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TTS Reader</title>
+  <meta name="description" content="Read pasted text or PDF files aloud in your browser. Your files stay on your device.">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <main>
+    <h1>TTS Reader</h1>
+    <p class="intro">Paste text or upload a PDF, then listen. Your files never leave your device.</p>
+
+    <section class="input">
+      <label for="file">Upload a PDF</label>
+      <input type="file" id="file" accept="application/pdf,.pdf">
+
+      <label for="text">Or paste text</label>
+      <textarea id="text" rows="8" placeholder="Paste text here…"></textarea>
+    </section>
+
+    <section class="controls" aria-label="Playback controls">
+      <button id="play" type="button">▶ Play</button>
+      <button id="pause" type="button">❚❚ Pause</button>
+      <button id="stop" type="button">■ Stop</button>
+
+      <label class="inline">Speed
+        <input type="range" id="rate" min="0.5" max="2" step="0.1" value="1">
+        <span id="rate-value">1×</span>
+      </label>
+
+      <label class="inline">Voice
+        <select id="voice"></select>
+      </label>
+    </section>
+
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+
+    <section id="output" class="output" aria-label="Text being read. Click a section to start there."></section>
+  </main>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
