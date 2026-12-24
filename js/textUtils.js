@@ -17,7 +17,8 @@ export function splitSentences(text) {
   for (const paragraph of cleanText(text).split(/\n\n+/)) {
     const flat = paragraph.replace(/\n/g, " ").trim();
     if (!flat) continue;
-    const matches = flat.match(/[^.!?]+(?:[.!?]+["')\]]*|$)/g) || [];
+    // Sentence ends: . ! ? plus Bengali/Hindi danda (। ॥), Arabic full stop (۔), and CJK marks (。？！).
+    const matches = flat.match(/[^.!?।॥۔。？！]+(?:[.!?।॥۔。？！]+["')\]]*|$)/g) || [];
     for (const m of matches) {
       const s = m.trim();
       if (s) sentences.push(s);
@@ -32,6 +33,13 @@ export function chunkSentence(sentence, max = MAX_CHUNK_LENGTH) {
   const chunks = [];
   let current = "";
   for (const word of sentence.split(/\s+/)) {
+    // Languages without spaces (such as Chinese or Japanese) can have a "word" longer than the limit.
+    if (word.length > max) {
+      if (current) chunks.push(current);
+      for (let i = 0; i < word.length; i += max) chunks.push(word.slice(i, i + max));
+      current = "";
+      continue;
+    }
     if (current && (current + " " + word).length > max) {
       chunks.push(current);
       current = word;

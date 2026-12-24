@@ -2,6 +2,7 @@ import { prepareChunks, hashText, safeFileName, cleanForSpeech, removeRepeatedLi
 import { extractPdfPages } from "./pdfExtract.js";
 import { createDictation, isDictationSupported } from "./dictation.js";
 import { transcribeFile } from "./whisper.js";
+import { LANGUAGES, getLanguage, voicesFor } from "./languages.js";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -17,6 +18,7 @@ const els = {
   clean: $("clean"),
   rate: $("rate"),
   rateValue: $("rate-value"),
+  language: $("language"),
   voice: $("voice"),
   output: $("output"),
   status: $("status"),
@@ -29,6 +31,7 @@ const RATE_KEY = "tts-reader:rate";
 const VOICE_KEY = "tts-reader:voice";
 const SLEEP_KEY = "tts-reader:sleep";
 const CLEAN_KEY = "tts-reader:clean";
+const LANG_KEY = "tts-reader:language";
 
 let chunks = [];
 let index = 0;
@@ -169,6 +172,7 @@ function speakChunk(i, mySession) {
   utter.rate = Number(els.rate.value);
   const voice = currentVoice();
   if (voice) utter.voice = voice;
+  utter.lang = getLanguage(els.language.value).bcp47;
 
   utter.onend = () => {
     if (mySession === session) speakChunk(i + 1, mySession);
@@ -255,7 +259,7 @@ function startDictation() {
   dictating = true;
   els.dictate.innerHTML = '<span class="icon" aria-hidden="true">⏹</span><span>Stop</span>';
   setStatus("Listening… speak now.");
-  dictation.start();
+  dictation.start(getLanguage(els.language.value).bcp47);
 }
 
 function stopDictation() {
@@ -268,8 +272,12 @@ function stopDictation() {
 
 // ---------- voices and settings ----------
 
+// Shows the voices for the selected language. If the device has none, it shows all voices.
 function populateVoices() {
-  const voices = synth.getVoices();
+  const all = synth.getVoices();
+  const language = getLanguage(els.language.value);
+  const matching = voicesFor(all, language.code);
+  const voices = matching.length ? matching : all;
   const saved = load(VOICE_KEY);
 
   els.voice.innerHTML = "";
@@ -282,10 +290,19 @@ function populateVoices() {
 
   if (saved && voices.some((v) => v.name === saved)) {
     els.voice.value = saved;
-  } else {
-    const english = voices.find((v) => v.lang.startsWith("en"));
-    if (english) els.voice.value = english.name;
+  } else if (matching.length) {
+    els.voice.value = matching[0].name;
   }
+  return matching.length > 0;
+}
+
+function populateLanguages() {
+  LANGUAGES.forEach((l) => {
+    const option = document.createElement("option");
+    option.value = l.code;
+    option.textContent = l.label;
+    els.language.appendChild(option);
+  });
 }
 
 // ---------- source tabs ----------
@@ -312,6 +329,10 @@ els.rateValue.textContent = `${els.rate.value}×`;
 const savedClean = load(CLEAN_KEY);
 if (savedClean) els.clean.checked = savedClean === "on";
 
+populateLanguages();
+const savedLanguage = load(LANG_KEY);
+if (savedLanguage && LANGUAGES.some((l) => l.code === savedLanguage)) els.language.value = savedLanguage;
+
 const savedSleep = load(SLEEP_KEY);
 if (savedSleep) els.sleep.value = savedSleep;
 
@@ -320,7 +341,7 @@ if (!synth) {
   [els.play, els.pause, els.stop].forEach((b) => (b.disabled = true));
 } else {
   populateVoices();
-  synth.addEventListener("voiceschanged", populateVoices);
+  synth.addEventListener("voiceschanged", () => populateVoices());
 }
 
 if (!isDictationSupported()) {
@@ -347,6 +368,19 @@ els.rate.addEventListener("input", () => {
 });
 
 els.voice.addEventListener("change", () => save(VOICE_KEY, els.voice.value));
+
+els.language.addEventListener("change", () => {
+  save(LANG_KEY, els.language.value);
+  const language = getLanguage(els.language.value);
+  const hasVoice = populateVoices();
+  if (state === "idle") {
+    setStatus(
+      hasVoice
+        ? loadChunks(els.text.value)
+        : `No ${language.label} voice is installed on this device. Add one in your system settings.`
+    );
+  }
+});
 
 els.clean.addEventListener("change", () => {
   save(CLEAN_KEY, els.clean.checked ? "on" : "off");
@@ -415,7 +449,7 @@ els.audio.addEventListener("change", async () => {
 
   stopPlayback();
   try {
-    const text = await transcribeFile(file, setStatus);
+    const text = await transcribeFile(file, setStatus, getLanguage(els.language.value).whisper);
     if (!text) {
       setStatus("No speech was found in this file.");
       return;

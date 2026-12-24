@@ -15,9 +15,9 @@ export function createDictation({ onText, onInterim, onError }) {
   let recognizer = null;
   let active = false;
 
-  function build() {
+  function build(lang) {
     const r = new SpeechRecognitionAPI();
-    r.lang = navigator.language || "en-US";
+    r.lang = lang || navigator.language || "en-US";
     r.continuous = true;
     r.interimResults = true;
 
@@ -55,9 +55,9 @@ export function createDictation({ onText, onInterim, onError }) {
   }
 
   return {
-    start() {
+    start(lang) {
       active = true;
-      recognizer = build();
+      recognizer = build(lang);
       try {
         recognizer.start();
       } catch (err) {
