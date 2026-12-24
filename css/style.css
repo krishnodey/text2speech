@@ -1,22 +1,25 @@
+/* Simple, friendly layout. One accent color. */
 :root {
-  --bg: #fafafa;
-  --fg: #1d1d1f;
-  --muted: #5f6368;
+  --text: #1f2937;
+  --muted: #6b7280;
+  --bg: #f4f5f7;
   --card: #ffffff;
-  --border: #d0d7de;
+  --border: #e3e6eb;
   --accent: #2563eb;
-  --highlight: #fde68a;
+  --accent-text: #ffffff;
+  --highlight: #fff1b8;
+  --radius: 14px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #121417;
-    --fg: #e6e6e6;
-    --muted: #9aa0a6;
-    --card: #1c1f24;
-    --border: #353a42;
-    --accent: #60a5fa;
-    --highlight: #854d0e;
+    --text: #e5e7eb;
+    --muted: #9ca3af;
+    --bg: #0f1216;
+    --card: #181c22;
+    --border: #2b313b;
+    --accent: #3b82f6;
+    --highlight: #4a4212;
   }
 }
 
@@ -25,89 +28,231 @@
 body {
   margin: 0;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--text);
   background: var(--bg);
-  color: var(--fg);
   line-height: 1.5;
 }
 
-main {
-  max-width: 760px;
+.app {
+  max-width: 680px;
   margin: 0 auto;
-  padding: 2rem 1rem 4rem;
+  padding: 40px 16px 64px;
+  display: grid;
+  gap: 16px;
 }
 
-h1 { margin-bottom: 0.25rem; }
+.title {
+  margin: 0 0 8px;
+  font-size: 26px;
+  font-weight: 700;
+  text-align: center;
+}
 
-.intro { color: var(--muted); margin-top: 0; }
-
-section { margin-bottom: 1.25rem; }
-
-.input {
-  display: grid;
-  gap: 0.5rem;
+.card {
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 1rem;
+  border-radius: var(--radius);
+  padding: 20px;
+  display: grid;
+  gap: 16px;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+button, select { font: inherit; }
+button { cursor: pointer; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- text box ---------- */
 textarea {
   width: 100%;
   font: inherit;
-  padding: 0.6rem;
+  font-size: 17px;
+  padding: 14px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 10px;
   background: var(--bg);
-  color: var(--fg);
+  color: var(--text);
   resize: vertical;
 }
 
-.controls {
+/* Four tools in one row, each an icon with a short label */
+.tools {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+
+.tool {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 76px;
+  margin: 0;
+  padding: 12px 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.2;
+  cursor: pointer;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.tool:hover { border-color: var(--accent); }
+
+.tool .icon {
+  display: block;
+  height: 24px;
+  font-size: 22px;
+  line-height: 24px;
+}
+
+/* ---------- player ---------- */
+.player {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.6rem;
+  gap: 14px;
 }
 
-button {
-  font: inherit;
-  padding: 0.5rem 0.9rem;
-  border: 1px solid var(--accent);
-  border-radius: 6px;
-  background: var(--accent);
-  color: #fff;
-  cursor: pointer;
-}
-
-button:disabled { opacity: 0.5; cursor: not-allowed; }
-button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible {
-  outline: 3px solid var(--highlight);
-  outline-offset: 2px;
-}
-
-select, input[type="file"] { font: inherit; color: var(--fg); }
-
-.inline { display: inline-flex; align-items: center; gap: 0.4rem; }
-
-.status { min-height: 1.5em; color: var(--muted); }
-
-.output {
-  background: var(--card);
+.round {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 1rem;
-  min-height: 4rem;
-  max-height: 50vh;
-  overflow-y: auto;
-  font-size: 1.05rem;
+  background: var(--card);
+  color: var(--text);
+  font-size: 14px;
+  display: grid;
+  place-items: center;
 }
+
+.round.big {
+  width: 64px;
+  height: 64px;
+  border: 0;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 22px;
+  box-shadow: 0 6px 16px -6px rgba(37, 99, 235, 0.6);
+}
+
+/* Show Play when idle or paused; show Pause while playing. Stop only when there is something to stop. */
+#pause { display: none; }
+body[data-state="playing"] #play { display: none; }
+body[data-state="playing"] #pause { display: grid; }
+body[data-state="idle"] #stop { visibility: hidden; }
+
+.player-text {
+  flex: 1;
+  min-width: 200px;
+  display: grid;
+  gap: 8px;
+}
+
+.status {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.progress {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.progress > div {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 0.3s;
+}
+
+.progress-label {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ---------- settings, always visible ---------- */
+.settings {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.field select {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+}
+
+.field.check input { justify-self: start; width: 18px; height: 18px; accent-color: var(--accent); }
+
+.speed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+}
+
+.speed input[type="range"] { flex: 1; min-width: 0; accent-color: var(--accent); }
+
+/* ---------- text as it is read ---------- */
+.output {
+  max-height: 45vh;
+  overflow-y: auto;
+  font-size: 18px;
+  line-height: 1.8;
+}
+
+.output:empty { display: none; }
 
 .chunk {
   cursor: pointer;
-  border-radius: 3px;
-  transition: background 0.2s;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
 
 .chunk:hover { text-decoration: underline; }
 
-.chunk.current { background: var(--highlight); }
+.chunk.current {
+  background: var(--highlight);
+  border-radius: 4px;
+}
+
+@media (max-width: 480px) {
+  .settings { grid-template-columns: 1fr 1fr; }
+  .tool { padding: 10px 4px; font-size: 12px; }
+  .tool .icon { font-size: 20px; }
+}

@@ -46,3 +46,87 @@ export function chunkSentence(sentence, max = MAX_CHUNK_LENGTH) {
 export function prepareChunks(text, max = MAX_CHUNK_LENGTH) {
   return splitSentences(text).flatMap((s) => chunkSentence(s, max));
 }
+
+// Short, stable key for a text (djb2 hash). Used to remember the reading position.
+export function hashText(text) {
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) {
+    h = ((h << 5) + h + text.charCodeAt(i)) | 0;
+  }
+  return (h >>> 0).toString(36);
+}
+
+// Makes a name that is safe to use as a download file name.
+export function safeFileName(name, fallback = "text") {
+  const base = String(name ?? "")
+    .replace(/\.[^.]+$/, "") // drop the extension
+    .replace(/[^\p{L}\p{N} _-]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return (base || fallback).slice(0, 80);
+}
+
+// ---------- cleaning text for speech ----------
+
+// A line is kept only if it has a letter or a digit. Lines of only symbols, dashes, or dots are dropped,
+// and so are lines that are only a page number, such as "3" or "Page 3 of 10".
+function keepSpeechLine(line) {
+  const t = line.trim();
+  if (!t) return false;
+  if (!/[\p{L}\p{N}]/u.test(t)) return false;
+  if (/^(page\s*)?\d{1,4}(\s*(of|\/)\s*\d{1,4})?$/i.test(t)) return false;
+  return true;
+}
+
+// Makes symbols and punctuation easier to hear. Also fixes characters that speech engines read badly.
+export function cleanForSpeech(raw) {
+  let text = String(raw ?? "").normalize("NFKC"); // "ﬁ" -> "fi", full-width characters -> normal
+
+  text = text
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200D\uFEFF\u00AD]/g, "")
+    .split(/\r?\n/)
+    .filter(keepSpeechLine)
+    .join("\n");
+
+  text = text
+    .replace(/\bhttps?:\/\/\S+/gi, " link ")
+    .replace(/[“”„‟]/g, '"')
+    .replace(/[‘’‚‛]/g, "'")
+    .replace(/[–—―]/g, ", ")
+    .replace(/…/g, "...")
+    .replace(/[•◦▪▫‣●○■□◆◇★☆✓✔✗✘❖▶►·]/g, " ")
+    .replace(/→|⇒/g, " to ")
+    .replace(/≤/g, " less than or equal to ")
+    .replace(/≥/g, " greater than or equal to ")
+    .replace(/≠/g, " not equal to ")
+    .replace(/≈/g, " approximately ")
+    .replace(/×/g, " times ")
+    .replace(/=/g, " equals ")
+    .replace(/\+/g, " plus ")
+    .replace(/%/g, " percent ")
+    .replace(/&/g, " and ")
+    .replace(/@/g, " at ");
+
+  return cleanText(text);
+}
+
+// Removes lines that repeat on most pages (headers and footers). Takes one string per page.
+export function removeRepeatedLines(pages, { minPages = 3, maxLength = 90 } = {}) {
+  if (pages.length < minPages) return pages;
+
+  const pageLines = pages.map((page) =>
+    page.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+  );
+
+  const counts = new Map();
+  for (const lines of pageLines) {
+    for (const line of new Set(lines)) {
+      if (line.length <= maxLength) counts.set(line, (counts.get(line) || 0) + 1);
+    }
+  }
+
+  const threshold = Math.max(minPages, Math.ceil(pages.length * 0.5));
+  const repeated = new Set([...counts].filter(([, n]) => n >= threshold).map(([line]) => line));
+
+  return pageLines.map((lines) => lines.filter((line) => !repeated.has(line)).join("\n"));
+}

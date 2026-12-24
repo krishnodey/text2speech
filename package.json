@@ -1,11 +1,11 @@
 {
-  "name": "tts-reader",
-  "version": "1.0.0",
-  "description": "Read pasted text or PDF files aloud in the browser. Files stay on the user's device.",
+  "name": "text2speech",
+  "version": "1.2.0",
+  "description": "Text2Speech: listen to pasted text or PDFs, dictate text, and transcribe audio files in the browser.",
   "type": "module",
   "private": true,
   "scripts": {
-    "test": "node --test tests/textUtils.test.mjs",
+    "test": "node --test tests/textUtils.test.mjs tests/features.test.mjs tests/cleaning.test.mjs",
     "start": "python3 -m http.server 8000"
   },
   "license": "MIT"

@@ -1,33 +1,53 @@
-import { prepareChunks } from "./textUtils.js";
-import { extractPdfText } from "./pdfExtract.js";
+import { prepareChunks, hashText, safeFileName, cleanForSpeech, removeRepeatedLines } from "./textUtils.js";
+import { extractPdfPages } from "./pdfExtract.js";
+import { createDictation, isDictationSupported } from "./dictation.js";
+import { transcribeFile } from "./whisper.js";
 
 const $ = (id) => document.getElementById(id);
 const els = {
   text: $("text"),
   file: $("file"),
+  audio: $("audio"),
   play: $("play"),
   pause: $("pause"),
   stop: $("stop"),
+  dictate: $("dictate"),
+  download: $("download"),
+  sleep: $("sleep"),
+  clean: $("clean"),
   rate: $("rate"),
   rateValue: $("rate-value"),
   voice: $("voice"),
   output: $("output"),
   status: $("status"),
+  progressFill: $("progress-fill"),
+  progressLabel: $("progress-label"),
 };
 
 const synth = window.speechSynthesis;
-const VOICE_KEY = "tts-reader:voice";
 const RATE_KEY = "tts-reader:rate";
+const VOICE_KEY = "tts-reader:voice";
+const SLEEP_KEY = "tts-reader:sleep";
+const CLEAN_KEY = "tts-reader:clean";
 
 let chunks = [];
 let index = 0;
 let state = "idle"; // "idle" | "playing" | "paused"
-let session = 0; // increases on every stop or restart, so stale callbacks are ignored
+let session = 0; // increases on every play or stop, so stale callbacks are ignored
+let sourceName = "text";
+let sleepTimer = null;
+let dictating = false;
 
 // ---------- helpers ----------
 
 function setStatus(message) {
   els.status.textContent = message;
+}
+
+// The body's data-state attribute drives the play/pause buttons and the logo animation in CSS.
+function setState(next) {
+  state = next;
+  document.body.dataset.state = next;
 }
 
 function save(key, value) {
@@ -44,6 +64,11 @@ function load(key) {
   } catch {
     return null;
   }
+}
+
+// The reading position is saved for each text, so it can be restored later.
+function positionKey(text) {
+  return `tts-reader:pos:${hashText(text)}`;
 }
 
 function renderChunks() {
@@ -67,6 +92,46 @@ function highlight(i) {
   }
 }
 
+// Shows the section number and fills the progress bar. Pass -1 to reset.
+function showProgress(i) {
+  if (!chunks.length) {
+    els.progressFill.style.width = "0%";
+    els.progressLabel.textContent = "Ready when you are";
+    return;
+  }
+  if (i < 0) {
+    els.progressFill.style.width = "0%";
+    els.progressLabel.textContent = `${chunks.length} sections ready`;
+    return;
+  }
+  els.progressFill.style.width = `${((i + 1) / chunks.length) * 100}%`;
+  els.progressLabel.textContent = `Section ${i + 1} of ${chunks.length}`;
+}
+
+// Splits text into sections and restores the saved position for it. Returns a status message.
+function loadChunks(text) {
+  const speechText = els.clean.checked ? cleanForSpeech(text) : text;
+  chunks = prepareChunks(speechText);
+  renderChunks();
+  index = 0;
+  const saved = Number(load(positionKey(text)));
+  if (Number.isInteger(saved) && saved > 0 && saved < chunks.length) {
+    index = saved;
+    highlight(saved);
+    showProgress(saved - 1);
+    return `Resuming at section ${saved + 1} of ${chunks.length}.`;
+  }
+  showProgress(-1);
+  return `${chunks.length} sections ready.`;
+}
+
+function markPosition(i) {
+  index = i;
+  highlight(i);
+  showProgress(i);
+  save(positionKey(els.text.value), String(i));
+}
+
 function currentVoice() {
   const name = els.voice.value;
   return synth.getVoices().find((v) => v.name === name) || null;
@@ -74,18 +139,31 @@ function currentVoice() {
 
 // ---------- playback ----------
 
+function finishPlayback(message) {
+  clearTimeout(sleepTimer);
+  sleepTimer = null;
+  setState("idle");
+  index = 0;
+  highlight(-1);
+  showProgress(-1);
+  setStatus(message);
+}
+
+function stopPlayback() {
+  session++;
+  synth.cancel();
+  finishPlayback("Stopped.");
+}
+
 function speakChunk(i, mySession) {
   if (mySession !== session) return;
   if (i >= chunks.length) {
-    state = "idle";
-    index = 0;
-    highlight(-1);
-    setStatus("Finished.");
+    save(positionKey(els.text.value), "0");
+    finishPlayback("Finished. Nice listen!");
     return;
   }
 
-  index = i;
-  highlight(i);
+  markPosition(i);
 
   const utter = new SpeechSynthesisUtterance(chunks[i]);
   utter.rate = Number(els.rate.value);
@@ -98,61 +176,94 @@ function speakChunk(i, mySession) {
   utter.onerror = (event) => {
     if (mySession !== session) return;
     if (event.error === "canceled" || event.error === "interrupted") return;
-    setStatus(`Speech error: ${event.error}`);
-    stopInternal();
+    session++;
+    synth.cancel();
+    finishPlayback(`Speech error: ${event.error}`);
   };
 
   synth.speak(utter);
 }
 
-// Play starts from the beginning or current position. Pass an index to start at a section.
+// Plays from the saved or current section. Pass an index to start at a specific section.
 function play(fromIndex = null) {
+  if (dictating) stopDictation();
+
   if (state === "paused" && fromIndex === null) {
     synth.resume();
-    state = "playing";
+    setState("playing");
     setStatus("Reading…");
     return;
   }
 
-  if (fromIndex === null) {
-    if (state === "idle") {
-      chunks = prepareChunks(els.text.value);
-      renderChunks();
-      index = 0;
-    }
-    fromIndex = index;
-  }
+  if (state === "idle") setStatus(loadChunks(els.text.value));
 
   if (!chunks.length) {
-    setStatus("Nothing to read yet. Paste some text or upload a PDF.");
+    setStatus("Nothing to read yet. Paste text, upload a PDF, or transcribe an audio file.");
     return;
   }
 
-  synth.cancel();
   session++;
-  state = "playing";
+  synth.cancel();
+  setState("playing");
   setStatus("Reading…");
-  speakChunk(fromIndex, session);
+  scheduleSleep();
+  speakChunk(fromIndex ?? index, session);
 }
 
 function pause() {
   if (state !== "playing") return;
   synth.pause();
-  state = "paused";
-  setStatus("Paused.");
+  setState("paused");
+  setStatus("Paused. Press Play to continue.");
 }
 
-function stopInternal() {
-  session++;
-  synth.cancel();
-  state = "idle";
-  index = 0;
-  highlight(-1);
+// Stops playback after the chosen number of minutes. Set to Off to cancel.
+function scheduleSleep() {
+  clearTimeout(sleepTimer);
+  sleepTimer = null;
+  const minutes = Number(els.sleep.value);
+  if (minutes > 0 && state === "playing") {
+    sleepTimer = setTimeout(() => {
+      stopPlayback();
+      setStatus(`Stopped after ${minutes} minutes.`);
+    }, minutes * 60 * 1000);
+  }
 }
 
-function stop() {
-  stopInternal();
-  setStatus("Stopped.");
+// ---------- dictation ----------
+
+const dictation = createDictation({
+  onText: (text) => {
+    els.text.value = `${els.text.value.trimEnd()} ${text.trim()}`.trim();
+  },
+  onInterim: (text) => setStatus(`Listening… ${text}`),
+  onError: (message) => {
+    stopDictation();
+    setStatus(message);
+  },
+});
+
+function startDictation() {
+  if (!isDictationSupported()) {
+    setStatus("Dictation is not supported in this browser. Try Chrome, Edge, or Safari.");
+    return;
+  }
+  if (state !== "idle") {
+    setStatus("Stop playback before dictating.");
+    return;
+  }
+  dictating = true;
+  els.dictate.innerHTML = '<span class="icon" aria-hidden="true">⏹</span><span>Stop</span>';
+  setStatus("Listening… speak now.");
+  dictation.start();
+}
+
+function stopDictation() {
+  if (!dictating) return;
+  dictating = false;
+  dictation.stop();
+  els.dictate.innerHTML = '<span class="icon" aria-hidden="true">🎙</span><span>Dictate</span>';
+  if (state === "idle") setStatus(loadChunks(els.text.value));
 }
 
 // ---------- voices and settings ----------
@@ -177,23 +288,58 @@ function populateVoices() {
   }
 }
 
+// ---------- source tabs ----------
+
+document.querySelectorAll(".tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach((t) => {
+      const on = t === tab;
+      t.classList.toggle("is-active", on);
+      t.setAttribute("aria-selected", String(on));
+    });
+    document.querySelectorAll("[data-panel-id]").forEach((panel) => {
+      panel.classList.toggle("is-active", panel.dataset.panelId === tab.dataset.panel);
+    });
+  });
+});
+
+// ---------- startup ----------
+
 const savedRate = load(RATE_KEY);
 if (savedRate) els.rate.value = savedRate;
 els.rateValue.textContent = `${els.rate.value}×`;
 
-// ---------- events ----------
+const savedClean = load(CLEAN_KEY);
+if (savedClean) els.clean.checked = savedClean === "on";
 
-if (!synth || !("SpeechSynthesisUtterance" in window)) {
-  setStatus("Your browser does not support speech synthesis. Try Chrome, Edge, Safari, or Firefox.");
+const savedSleep = load(SLEEP_KEY);
+if (savedSleep) els.sleep.value = savedSleep;
+
+if (!synth) {
+  setStatus("Your browser does not support speech output. Try Chrome, Edge, Safari, or Firefox.");
   [els.play, els.pause, els.stop].forEach((b) => (b.disabled = true));
 } else {
   populateVoices();
   synth.addEventListener("voiceschanged", populateVoices);
 }
 
+if (!isDictationSupported()) {
+  els.dictate.disabled = true;
+  els.dictate.title = "Not supported in this browser. Try Chrome, Edge, or Safari.";
+}
+
+setState("idle");
+
+// ---------- events ----------
+
 els.play.addEventListener("click", () => play());
 els.pause.addEventListener("click", pause);
-els.stop.addEventListener("click", stop);
+els.stop.addEventListener("click", stopPlayback);
+
+els.dictate.addEventListener("click", () => {
+  if (dictating) stopDictation();
+  else startDictation();
+});
 
 els.rate.addEventListener("input", () => {
   els.rateValue.textContent = `${els.rate.value}×`;
@@ -202,16 +348,40 @@ els.rate.addEventListener("input", () => {
 
 els.voice.addEventListener("change", () => save(VOICE_KEY, els.voice.value));
 
+els.clean.addEventListener("change", () => {
+  save(CLEAN_KEY, els.clean.checked ? "on" : "off");
+  if (state === "idle") setStatus(loadChunks(els.text.value));
+});
+
+els.sleep.addEventListener("change", () => {
+  save(SLEEP_KEY, els.sleep.value);
+  scheduleSleep();
+});
+
 els.text.addEventListener("change", () => {
   if (state !== "idle") return;
-  chunks = prepareChunks(els.text.value);
-  renderChunks();
-  setStatus(`${chunks.length} sections ready.`);
+  setStatus(loadChunks(els.text.value));
 });
 
 els.output.addEventListener("click", (event) => {
   const chunk = event.target.closest(".chunk");
   if (chunk) play(Number(chunk.dataset.index));
+});
+
+els.download.addEventListener("click", () => {
+  const text = els.text.value.trim();
+  if (!text) {
+    setStatus("There is no text to download yet.");
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([`${text}\n`], { type: "text/plain;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${sourceName || "text"}.txt`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
 els.file.addEventListener("change", async () => {
@@ -225,17 +395,41 @@ els.file.addEventListener("change", async () => {
     return;
   }
 
-  stopInternal();
+  stopPlayback();
   setStatus("Extracting text from PDF…");
   try {
-    els.text.value = await extractPdfText(file);
-    chunks = prepareChunks(els.text.value);
-    renderChunks();
-    setStatus(`Loaded ${file.name}: ${chunks.length} sections. Press Play.`);
+    const pages = await extractPdfPages(file);
+    els.text.value = (els.clean.checked ? removeRepeatedLines(pages) : pages).join("\n\n");
+    sourceName = safeFileName(file.name);
+    setStatus(`Loaded ${file.name}. ${loadChunks(els.text.value)} Press Play.`);
   } catch (err) {
     console.error(err);
     setStatus(`Could not read this PDF. ${err.message}`);
   }
 });
 
-window.addEventListener("beforeunload", stopInternal);
+els.audio.addEventListener("change", async () => {
+  const file = els.audio.files[0];
+  els.audio.value = "";
+  if (!file) return;
+
+  stopPlayback();
+  try {
+    const text = await transcribeFile(file, setStatus);
+    if (!text) {
+      setStatus("No speech was found in this file.");
+      return;
+    }
+    els.text.value = text;
+    sourceName = safeFileName(file.name);
+    setStatus(`Transcribed ${file.name}. ${loadChunks(text)} Press Play.`);
+  } catch (err) {
+    console.error(err);
+    setStatus(`Could not transcribe this file. ${err.message}`);
+  }
+});
+
+window.addEventListener("beforeunload", () => {
+  if (dictating) dictation.stop();
+  if (synth) synth.cancel();
+});
